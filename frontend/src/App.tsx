@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { BrowserRouter, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, HashRouter, Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
 import HomePage from './pages/HomePage'
 import StageOnePage from './pages/StageOnePage'
@@ -8,9 +8,10 @@ import EvaluatePage from './pages/EvaluatePage'
 import LedgerPage from './pages/LedgerPage'
 
 const StageTwoPage = lazy(() => import('./pages/StageTwoPage'))
+const Router = import.meta.env.VITE_STANDALONE === 'true' ? HashRouter : BrowserRouter
 
 export default function App() {
-  return <BrowserRouter>
+  return <Router>
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<HomePage />} />
@@ -28,5 +29,5 @@ export default function App() {
         <Route path="ledger" element={<LedgerPage />} />
       </Route>
     </Routes>
-  </BrowserRouter>
+  </Router>
 }

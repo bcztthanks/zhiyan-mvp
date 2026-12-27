@@ -43,7 +43,9 @@ function Playback({ session }: { session: SessionDetail }) {
           <p className="mt-2 whitespace-pre-wrap">{value || '本轮未填写'}</p>
         </details>)}
       <div className="row mt-4">
-        <a className="btn" href={api.exportUrl(session.id)} download><DownloadSimple size={18} />下载完整 JSON 归档包</a>
+        <button type="button" className="btn" onClick={() => void api.downloadExport(session.id)}>
+          <DownloadSimple size={18} />下载完整 JSON 归档包
+        </button>
         <Link className="btn" to={'/evaluate?sessionId=' + session.id}>去人工校准评测此会话<ArrowRight size={16} /></Link>
       </div>
     </section>

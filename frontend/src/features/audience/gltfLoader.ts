@@ -16,7 +16,7 @@ const DEFAULT_MANIFEST: AudienceManifest = {
   characters: [],
 }
 
-export async function loadAudienceManifest(url = '/assets/audience-manifest.json'): Promise<AudienceManifest> {
+export async function loadAudienceManifest(url = './assets/audience-manifest.json'): Promise<AudienceManifest> {
   try {
     const res = await fetch(url)
     if (!res.ok) return DEFAULT_MANIFEST
@@ -34,7 +34,7 @@ export async function loadAudienceManifest(url = '/assets/audience-manifest.json
 
 export async function loadOptionalGltfSeats(
   totalSeats: number,
-  manifestUrl = '/assets/audience-manifest.json',
+  manifestUrl = './assets/audience-manifest.json',
 ): Promise<{ seats: Map<string, LoadedGltfSeat>; status: AudienceAssetStatus }> {
   const manifest = await loadAudienceManifest(manifestUrl)
   const seats = new Map<string, LoadedGltfSeat>()

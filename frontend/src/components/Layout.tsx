@@ -14,7 +14,11 @@ export default function Layout() {
     window.scrollTo(0, 0)
   }, [pathname])
   useEffect(() => {
-    const check = () => api.health().then(h => setStatus(h.llm_provider === 'openai_compatible' ? '在线模型' : '离线规则'), () => setStatus('服务未连接'))
+    const check = () =>
+      api.health().then(
+        h => setStatus(h.standalone ? '纯浏览器版' : h.llm_provider === 'openai_compatible' ? '在线模型' : '离线规则'),
+        () => setStatus('服务未连接'),
+      )
     void check()
     const timer = setInterval(check, 30000)
     return () => clearInterval(timer)

@@ -34,7 +34,9 @@ function Alignment({ id, revision }: { id: string; revision: number }) {
     })}
     <p className="hint">上方比例按两类事件分别计算后取平均。起点相差不超过 {data.tolerance_sec} 秒或区间重叠时，每个事件最多匹配一次。Precision 表示系统记录中匹配的比例，Recall 表示人工记录中匹配的比例。</p>
     <p className="hint">{data.disclaimer}</p>
-    <a className="btn" href={api.csvUrl(id)} download><DownloadSimple size={18} />下载中文 CSV 校准报告</a>
+    <button type="button" className="btn" onClick={() => void api.downloadCsv(id)}>
+      <DownloadSimple size={18} />下载中文 CSV 校准报告
+    </button>
   </section>
 }
 

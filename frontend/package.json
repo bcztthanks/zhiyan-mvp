@@ -6,9 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build --configLoader runner",
-    "preview": "vite preview",
+    "build:pages": "tsc -b && vite build --mode pages --configLoader runner",
+    "preview": "vite preview --configLoader runner",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/features/audience/ruleEngine.test.ts src/lib/recording.test.ts"
+    "test": "node --test src/features/audience/ruleEngine.test.ts src/lib/recording.test.ts src/lib/localEngine.test.ts"
   },
   "dependencies": {
     "@phosphor-icons/react": "^2.1.7",
