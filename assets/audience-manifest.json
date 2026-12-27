@@ -1,0 +1,21 @@
+{
+  "version": "1.0",
+  "mode": "procedural_default",
+  "note": "默认启用内置程序化可动观众（零版权风险、离线可用）。成心宇可将 Quaternius (CC0) 或 Mixamo 导出的 .glb 放入此目录，将 mode 改为 gltf_with_fallback 并填写 characters 数组即可无缝替换。",
+  "characters": [
+    {
+      "id": "seat_1",
+      "label": "前排左一",
+      "gltfUrl": null,
+      "license": "Procedural Built-in (Self-authored)",
+      "source": "internal://procedural-audience-rig",
+      "animations": {
+        "idle": "Idle",
+        "nod": "Nod",
+        "distracted": "LookAway",
+        "whisper": "Talk",
+        "smile": "Agree"
+      }
+    }
+  ]
+}
