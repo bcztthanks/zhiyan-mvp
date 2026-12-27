@@ -4,7 +4,12 @@
 > 核心定位：**训练时禁 AI（逼你独立思考），讲完后才让 AI 说话（给参考反馈）。**  
 > 严格遵守：**不评分、不排名、不判定稿件是否由 AI 生成。**
 
-## 一键启动（Windows）
+## 在线体验（无需安装任何环境）
+
+- **在线网址（GitHub Pages · 纯浏览器运行版）**：https://bcztthanks.github.io/zhiyan-mvp/
+- 修改前端后一键更新在线网址：`.\deploy-pages.ps1`
+
+## 本地一键启动（含 Python 后端 · Windows）
 
 ```powershell
 cd C:\Users\tyw\.gemini\antigravity\scratch\zhiyan-mvp
