@@ -1,3 +1,32 @@
+export function recordingExtension(type: string) {
+  switch (type.split(';')[0].trim().toLowerCase()) {
+    case 'video/webm': case 'audio/webm': return 'webm'
+    case 'video/mp4': return 'mp4'
+    case 'audio/mp4': case 'audio/x-m4a': return 'm4a'
+    case 'audio/ogg': case 'video/ogg': return 'ogg'
+    case 'audio/wav': case 'audio/x-wav': return 'wav'
+    default: throw new Error('浏览器录制格式无法上传：' + type)
+  }
+}
+
+export function createRecording(stream: MediaStream, name: string) {
+  const formats = stream.getVideoTracks().length
+    ? ['video/webm;codecs=vp9,opus', 'video/webm']
+    : ['audio/webm;codecs=opus', 'audio/webm']
+  const mimeType = formats.find(type => MediaRecorder.isTypeSupported?.(type))
+  const capture = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
+  const chunks: Blob[] = []
+  capture.ondataavailable = e => {
+    if (e.data.size) chunks.push(e.data)
+  }
+  function file() {
+    if (!chunks.length) throw new Error('没有录到有效内容，请重新录制。')
+    const type = chunks[0].type || capture.mimeType || mimeType || ''
+    return new File(chunks, name + '.' + recordingExtension(type), { type })
+  }
+  return { capture, file }
+}
+
 export function monitor(stream: MediaStream, level: HTMLMeterElement) {
   const context = new AudioContext()
   const analyser = context.createAnalyser()

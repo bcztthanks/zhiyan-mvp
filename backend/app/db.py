@@ -61,8 +61,7 @@ PRESETS = {item.preset: item for item in [
 def connect(*, write=False):
     with closing(sqlite3.connect(config.DB_PATH)) as conn, conn:
         conn.execute("PRAGMA foreign_keys=ON")
-        if write:
-            conn.execute("BEGIN IMMEDIATE")
+        conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         yield conn
 
 

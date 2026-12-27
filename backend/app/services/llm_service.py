@@ -11,10 +11,6 @@ OFFLINE_MODEL = "offline-rule-analyzer-v1"
 TEMPLATE = re.compile(r"总而言之|综上所述|众所周知|不可否认|一方面.*另一方面|在当今社会|由此可见")
 FILLER = re.compile(r"然后|那个|就是说|嗯|呃")
 EXAMPLE = re.compile(r"例如|比如|举例|有一次|我曾|上周|昨天|\d")
-RESTRICTED = re.compile(
-    r"排名|评分|得分|名次|第[一二三四五六七八九十\d]+名|\d+\s*分(?!钟)|\d+\s*/\s*100|"
-    r"(?<![a-z])AI(?![a-z])|人工智能|机器生成|\b(?:score|rank|grade)\b", re.I
-)
 
 
 def sentences(text):
@@ -94,11 +90,6 @@ async def remote_commentary(session, signal):
     originals = set(sentences(session.draft) + sentences(session.transcript))
     if any(item.quote not in originals for item in result.style_notes):
         raise ValueError("原文中未找到引用")
-    advice = [result.summary, *result.delivery_tips]
-    for item in result.style_notes:
-        advice.extend([item.category, item.observation, item.suggestion])
-    if any(RESTRICTED.search(text) for text in advice):
-        raise ValueError("点评超出定性建议范围")
     return result
 
 

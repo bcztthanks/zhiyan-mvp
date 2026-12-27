@@ -5,10 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build --configLoader runner",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/features/audience/ruleEngine.test.ts"
+    "test": "node --test src/features/audience/ruleEngine.test.ts src/lib/recording.test.ts"
   },
   "dependencies": {
     "@phosphor-icons/react": "^2.1.7",

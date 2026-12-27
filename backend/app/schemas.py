@@ -1,3 +1,5 @@
+import re
+import unicodedata
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 from uuid import uuid4
@@ -62,6 +64,13 @@ class TimedEvent(Interval):
         return self
 
 
+class AutomaticHeadDown(TimedEvent):
+    source: Literal["auto"]
+
+
+HeadDownEvent = TimedEvent | AutomaticHeadDown
+
+
 class LiveMetrics(Model):
     duration_sec: NonNegativeFloat = 0
     pause_count: NonNegativeInt = 0
@@ -84,7 +93,7 @@ class SessionPatch(Model):
     transcript: str = ""
     peek_count: NonNegativeInt = 0
     paste_attempt_count: NonNegativeInt = 0
-    head_down_events: list[TimedEvent] = []
+    head_down_events: list[HeadDownEvent] = []
     live_metrics: LiveMetrics | None = None
     stage_elapsed_sec: dict[Phase, NonNegativeFloat] = Field(default_factory=lambda: dict.fromkeys(TIMINGS, 0))
 
@@ -115,7 +124,7 @@ class Advance(Model):
 class Reference(Model):
     session_id: str
     is_reference_only: Literal[True] = True
-    disclaimer: str = DISCLAIMER
+    disclaimer: str = Field(default=DISCLAIMER, min_length=1)
 
 
 class Segment(Interval):
@@ -136,7 +145,7 @@ class SignalReport(Record, Reference):
     head_down_count: NonNegativeInt
     head_down_ratio: Ratio
     pause_events: list[TimedEvent]
-    head_down_events: list[TimedEvent]
+    head_down_events: list[HeadDownEvent]
     segments: list[Segment]
     accuracy_note: str
 
@@ -179,10 +188,27 @@ class CachedSegment(Interval):
     cached: bool = True
 
 
+RESTRICTED = re.compile(
+    r"排名|评分|打分|得分|总分|名次|第[一二三四五六七八九十\d]+名|"
+    r"\d+\s*分(?!钟)|\d+\s*/\s*(?:5|10|100)(?!\d)|"
+    r"(?<![a-z])A\s*I(?![a-z])|人工智能|机器(?:生成|写作|写的)|大模型生成|"
+    r"(?<![a-z])(?:score|rank|grade|ai_probability|is_ai_generated)(?![a-z])", re.I
+)
+
+
 class Commentary(Model):
     summary: str = Field(min_length=1)
     style_notes: list[StyleNote]
     delivery_tips: list[str]
+
+    @model_validator(mode="after")
+    def qualitative_only(self):
+        advice = [self.summary, *self.delivery_tips]
+        for item in self.style_notes:
+            advice.extend([item.category, item.observation, item.suggestion])
+        if any(RESTRICTED.search(unicodedata.normalize("NFKC", text)) for text in advice):
+            raise ValueError("点评超出定性建议范围")
+        return self
 
 
 class FeedbackReport(Record, Reference, Commentary):

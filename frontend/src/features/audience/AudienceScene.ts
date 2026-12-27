@@ -1,7 +1,8 @@
 import * as THREE from 'three'
+import { clock } from '../../lib/format'
 import { AUDIENCE_SEATS } from './ruleEngine'
 import { loadOptionalGltfSeats, type LoadedGltfSeat } from './gltfLoader'
-import type { AudienceAssetStatus, CameraViewMode, ReactionType, SeatReaction } from './types'
+import type { AudienceAssetStatus, AudioFeatureSnapshot, CameraViewMode, ReactionType, SeatReaction } from './types'
 
 interface ProceduralRig {
   seatId: string
@@ -71,6 +72,8 @@ export class AudienceScene {
   private pointerY = 0
   private reducedMotion = false
   private podiumCueMat: THREE.MeshStandardMaterial
+  private display = new THREE.CanvasTexture(document.createElement('canvas'))
+  private displayText = ''
   private dominantReaction: ReactionType = 'idle'
   private isSpeaking = false
   private disposed = false
@@ -284,6 +287,16 @@ export class AudienceScene {
     const cueBar = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.028, 0.036), this.podiumCueMat)
     cueBar.position.set(0, 0.06, -0.3)
     podiumGroup.add(cueBar)
+    this.display.image.width = 1024
+    this.display.image.height = 144
+    this.display.colorSpace = THREE.SRGBColorSpace
+    const screen = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.72, 0.102),
+      new THREE.MeshBasicMaterial({ map: this.display, toneMapped: false }),
+    )
+    screen.position.set(0, 0.13, -0.31)
+    screen.rotation.x = -0.42
+    podiumGroup.add(screen)
     this.scene.add(podiumGroup)
   }
 
@@ -474,9 +487,27 @@ export class AudienceScene {
     this.cameraMode = mode
   }
 
-  applyReactions(reactions: SeatReaction[], dominant: ReactionType, isSpeaking: boolean) {
+  private updateDisplay(snap: AudioFeatureSnapshot) {
+    const status = snap.isSpeaking ? `正在倾听 · ${snap.speechRateCpm} 字/分` :
+      `停顿 ${(snap.pauseMs / 1000).toFixed(1)} 秒`
+    const text = `${clock(this.clock.elapsedTime)}   ${status}`
+    if (text === this.displayText) return
+    this.displayText = text
+    const ctx = this.display.image.getContext('2d')!
+    ctx.fillStyle = '#081727'
+    ctx.fillRect(0, 0, 1024, 144)
+    ctx.fillStyle = snap.isSpeaking ? '#a7f3d0' : '#fde68a'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.font = '600 76px "Microsoft YaHei", sans-serif'
+    ctx.fillText(text, 512, 74, 970)
+    this.display.needsUpdate = true
+  }
+
+  applyReactions(reactions: SeatReaction[], dominant: ReactionType, snap: AudioFeatureSnapshot) {
     this.dominantReaction = dominant
-    this.isSpeaking = isSpeaking
+    this.isSpeaking = snap.isSpeaking
+    this.updateDisplay(snap)
     const byId = new Map(reactions.map((r) => [r.seatId, r]))
     for (const rig of this.rigs) {
       const next = byId.get(rig.seatId)
@@ -636,6 +667,7 @@ export class AudienceScene {
     this.resizeObserver.disconnect()
     this.container.removeEventListener('pointermove', this.handlePointerMove)
     this.container.removeEventListener('pointerleave', this.handlePointerLeave)
+    this.display.dispose()
     this.scene.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         obj.geometry.dispose()

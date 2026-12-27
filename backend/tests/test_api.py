@@ -3,17 +3,22 @@ import io
 import secrets
 import socket
 import subprocess
+import sys
 import tempfile
 import unittest
 import wave
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
+from fastapi import UploadFile
 from fastapi.testclient import TestClient
 
 from app import config, db
 from app.main import app
+from app.routers.sessions import upload
+from app.schemas import Commentary
 
 
 def speech_wav(seconds=6, pauses=((1, 2.5), (3.5, 5))):
@@ -89,6 +94,29 @@ class ApiTests(unittest.TestCase):
             for sql, in conn.execute("SELECT sql FROM sqlite_master WHERE type='table'"):
                 self.assertNotRegex(sql, r"\b(score|rank|grade|ai_probability|is_ai_generated)\b")
 
+    def test_seed_demo_reset_preserves_existing_training(self):
+        self.configure(DB_PATH=config.DATA_DIR / "zhiyan.db")
+        db.initialize()
+        sid = self.complete()
+        original = self.analyze_wav()
+        command = [sys.executable, "scripts/seed_demo.py", "--reset", "--data-dir", str(config.DATA_DIR)]
+        for _ in range(2):
+            subprocess.run(command, cwd=config.ROOT, check=True, stdout=subprocess.DEVNULL)
+            third, second, first, original_session = self.request("GET", "/sessions")
+            self.assertEqual(original_session["id"], sid)
+            self.assertEqual(self.request("GET", self.path)["signal_report"], original)
+            self.assertEqual(len(list(config.UPLOAD_DIR.iterdir())), 4)
+            rounds = [self.request("GET", "/sessions/" + s["id"]) for s in (first, second, third)]
+            self.assertEqual(len({s["duration_sec"] for s in rounds}), 3)
+            for item, preset in zip(rounds, ("pause_sensitive", "pacing_strict", "normal")):
+                self.assertEqual(item["stage"], "completed")
+                self.assertTrue(item["signal_report"]["source"].startswith("ffmpeg_numpy"))
+                self.assertEqual(item["feedback_report"]["next_round_strategy"]["preset"], preset)
+                self.assertGreater(len(item["feedback_report"]["cached_segments"]), 1)
+            self.assertEqual([len(s["annotations"]) > 0 for s in rounds], [False, False, True])
+            alignment = self.request("GET", "/sessions/" + third["id"] + "/alignment")
+            self.assertGreater(alignment["metrics"]["pause"]["matched_events"], 0)
+
     def test_strict_timing_and_sequence(self):
         session = self.create("strict")
         self.assertEqual(session["stage"], "research")
@@ -96,16 +124,77 @@ class ApiTests(unittest.TestCase):
         self.request("PATCH", self.path, 422, json={"stage": "completed"})
         self.request("PATCH", self.path, json={"stage_elapsed_sec": {"research": 900}})
         self.advance("memorize", 900, 400)
-        self.advance("draft", 899, 400)
-        self.advance("draft", 900)
-        self.advance("research", 900, 400)
-        self.advance("memorize", 299, 400)
-        self.advance("memorize", 300)
-        self.advance("speak", 120)
-        self.advance("completed", 179, 400)
-        result = self.advance("completed", 180)
-        self.assertEqual(result["stage_elapsed_sec"], session["stage_timings"])
+        for target, seconds in zip(("draft", "memorize", "speak", "completed"), (900, 300, 120, 180)):
+            self.advance(target, seconds - 1, 400)
+            self.advance(target, seconds, 400)
+            with db.connect(write=True) as conn:
+                current = db.get_session(conn, session["id"])
+                current.stage_started_at -= timedelta(seconds=seconds)
+                db.save_session(conn, current)
+            result = self.advance(target, seconds)
+            self.assertGreaterEqual(result["stage_elapsed_sec"][current.stage], seconds)
+            self.advance("research", 900, 400)
         self.advance("completed", 180, 400)
+
+    def test_local_cors(self):
+        for host in ("localhost", "127.0.0.1"):
+            for port in (5173, 5179, 8000):
+                origin = f"http://{host}:{port}"
+                response = self.client.options("/api/sessions", headers={
+                    "Origin": origin, "Access-Control-Request-Method": "PATCH",
+                    "Access-Control-Request-Headers": "content-type"})
+                self.assertEqual(response.headers.get("access-control-allow-origin"), origin)
+        response = self.client.get("/api/health", headers={"Origin": "http://localhost.example:5179"})
+        self.assertNotIn("access-control-allow-origin", response.headers)
+
+    def test_parallel_session_updates_and_read_snapshot(self):
+        sid = self.create()["id"]
+        with db.connect() as conn, ThreadPoolExecutor(max_workers=4) as pool:
+            before = db.get_session(conn, sid)
+            updates = {"draft": "稿件", "notes": "笔记", "peek_count": 2, "paste_attempt_count": 3}
+            list(pool.map(lambda key: self.request("PATCH", self.path, json={key: updates[key]}), updates))
+            self.assertEqual(db.get_session(conn, sid), before)
+        result = self.request("GET", self.path)
+        self.assertEqual({key: result[key] for key in updates}, updates)
+
+    def test_empty_upload_preserves_media_and_report(self):
+        self.complete()
+        report = self.analyze_wav()
+        files = list(config.UPLOAD_DIR.iterdir())
+        self.request("POST", self.path + "/upload", 400, files={"file": ("empty.wav", b"")})
+        self.assertEqual(list(config.UPLOAD_DIR.iterdir()), files)
+        self.assertEqual(self.request("GET", self.path)["signal_report"], report)
+
+    def test_interrupted_upload_removes_unfinished_file(self):
+        sid = self.complete()
+        report = self.analyze_wav()
+        files = list(config.UPLOAD_DIR.iterdir())
+        with files[0].open("rb") as media:
+            incoming = UploadFile(media, filename="speech.wav", size=files[0].stat().st_size)
+        with self.assertRaises(ValueError):
+            upload(sid, incoming, 6)
+        self.assertEqual(list(config.UPLOAD_DIR.iterdir()), files)
+        self.assertEqual(self.request("GET", self.path)["signal_report"], report)
+
+    def test_automatic_head_down_reference(self):
+        self.complete()
+        events = [{"start_sec": 1, "end_sec": 2}, {"start_sec": 3, "end_sec": 4, "source": "auto"}]
+        self.request("PATCH", self.path, json={"head_down_events": events})
+        report = self.analyze_wav()
+        self.assertEqual(report["head_down_count"], 2)
+        manual, automatic = self.request("GET", self.path + "/export")["signal_report"]["head_down_events"]
+        self.assertNotIn("source", manual)
+        self.assertEqual(automatic["source"], "auto")
+        self.request("PATCH", self.path, 422, json={"head_down_events": [{**events[1], "grade": "A"}]})
+
+    def test_qualitative_commentary(self):
+        for text in ("综合评价：９／１０", "排名第一", "打分 85", "疑似ＡＩ生成", "ai_probability: 0.8",
+                     "is_ai_generated=true", "这是机器写的", "总分八十分"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                Commentary(summary=text, style_notes=[], delivery_tips=[])
+        with self.assertRaises(ValueError):
+            Commentary(summary="试试举例。", style_notes=[], delivery_tips=["grade: A"])
+        Commentary(summary="每分钟 210 字，停顿 3 分钟。", style_notes=[], delivery_tips=[])
 
     def test_strict_server_time(self):
         sid = self.create("strict")["id"]

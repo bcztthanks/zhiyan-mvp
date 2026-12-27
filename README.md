@@ -17,6 +17,8 @@ cd C:\Users\tyw\.gemini\antigravity\scratch\zhiyan-mvp
 
 > 若首次运行前端依赖未安装，先执行一次：`cd frontend; pnpm.cmd install`。
 
+在 `backend` 目录运行 `python scripts/seed_demo.py --reset`，仅重建三轮合成节奏音频、参考报告和一组校准标注，保留自己的训练记录。
+
 ## 双模式说明
 
 1. **离线即用模式（默认）**：无需 API Key、无需外网模型，自带 `ffmpeg + numpy` 音频停顿分析、规则式原句引用文风提示、程序化 3D 可动观众席。

@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from . import config, db
@@ -16,6 +17,12 @@ async def lifespan(app):
 
 
 app = FastAPI(title="智言", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[f"http://{host}:{port}" for host in ("127.0.0.1", "localhost") for port in (5173, 5179, 8000)],
+    allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
+    allow_headers=["Content-Type", "Range"],
+)
 
 
 @app.exception_handler(RequestValidationError)

@@ -22,6 +22,10 @@ export interface TimedEvent extends Interval {
   duration_sec: number
 }
 
+export interface HeadDownEvent extends TimedEvent {
+  source?: 'auto'
+}
+
 export interface Session {
   id: string
   term_id: string
@@ -41,7 +45,7 @@ export interface Session {
   video_url: string | null
   duration_sec: number
   strategy_preset: Preset
-  head_down_events: TimedEvent[]
+  head_down_events: HeadDownEvent[]
   live_metrics: Record<string, unknown> | null
   created_at: string
   updated_at: string
@@ -80,7 +84,7 @@ export interface SignalReport extends Reference {
   head_down_count: number
   head_down_ratio: number
   pause_events: TimedEvent[]
-  head_down_events: TimedEvent[]
+  head_down_events: HeadDownEvent[]
   segments: (Interval & { rms_mean: number; pause_count: number; speaking_ratio: number })[]
   accuracy_note: string
   created_at: string

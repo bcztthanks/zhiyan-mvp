@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AudienceRuleEngine } from './ruleEngine.ts'
+import { makeSimulatedSnapshot, SIM_PRESETS } from './audioFeatures.ts'
 import type { AudienceStrategy } from '../../lib/types.ts'
 import type { AudioFeatureSnapshot } from './types.ts'
 
@@ -40,6 +41,17 @@ function snap(overrides: Partial<AudioFeatureSnapshot>): AudioFeatureSnapshot {
     ...overrides,
   }
 }
+
+test('连续切换四个演示场景时立即显示对应的观众反应和原因', () => {
+  const engine = new AudienceRuleEngine(normalStrategy)
+  const results = SIM_PRESETS.map((preset, index) => {
+    engine.reset()
+    return engine.evaluate(makeSimulatedSnapshot(preset, index * 100))
+  })
+  assert.deepEqual(results.map(r => r.dominantReaction), ['smile', 'distracted', 'whisper', 'distracted'])
+  assert.equal(new Set(results.map(r => r.triggerReason)).size, 4)
+  assert.ok(results[3].reactionCounts.whisper > 0)
+})
 
 test('steady clear speech triggers attentive nodding', () => {
   const engine = new AudienceRuleEngine(normalStrategy)

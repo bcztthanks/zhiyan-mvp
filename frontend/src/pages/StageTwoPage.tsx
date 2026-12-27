@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -36,7 +36,7 @@ import type {
   RuleEvaluation,
 } from '../features/audience/types'
 import { api } from '../lib/api'
-import { testAudio } from '../lib/audio'
+import { createRecording, testAudio } from '../lib/audio'
 import { clock, presets as presetLabels } from '../lib/format'
 import type { AudienceStrategy, SessionDetail } from '../lib/types'
 import { message, useLoad } from '../lib/useLoad'
@@ -93,10 +93,12 @@ export default function StageTwoPage() {
 
   const stageHostRef = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<AudienceScene | null>(null)
-  const engineRef = useRef<AudienceRuleEngine>(new AudienceRuleEngine())
-  const extractorRef = useRef<BrowserAudioFeatureExtractor>(new BrowserAudioFeatureExtractor())
+  const [engine] = useState(() => new AudienceRuleEngine())
+  const [extractor] = useState(() => new BrowserAudioFeatureExtractor())
   const recorderRef = useRef<MediaRecorder | null>(null)
   const recordStartRef = useRef(0)
+  const micRequest = useRef<AbortController | null>(null)
+  const [requesting, setRequesting] = useState(false)
 
   const [webglError, setWebglError] = useState('')
   const [assetStatus, setAssetStatus] = useState<AudienceAssetStatus>({
@@ -112,7 +114,6 @@ export default function StageTwoPage() {
 
   const [cameraMode, setCameraMode] = useState<CameraViewMode>('podium')
   const [inputMode, setInputMode] = useState<'sim' | 'mic'>('sim')
-  const [micActive, setMicActive] = useState(false)
   const [micError, setMicError] = useState('')
   const [showTelemetry, setShowTelemetry] = useState(true)
   const [showOutline, setShowOutline] = useState(false)
@@ -122,8 +123,11 @@ export default function StageTwoPage() {
     makeSimulatedSnapshot(SIM_PRESETS[0]),
   )
   const [evaluation, setEvaluation] = useState<RuleEvaluation>(() =>
-    engineRef.current.evaluate(makeSimulatedSnapshot(SIM_PRESETS[0])),
+    engine.evaluate(features),
   )
+  const [openedAt] = useState(() => performance.now())
+  const lastReaction = useRef(evaluation.dominantReaction)
+  const [history, setHistory] = useState<{ time: number; label: string; reason: string }[]>([])
 
   const [recording, setRecording] = useState(false)
   const [recordElapsed, setRecordElapsed] = useState(0)
@@ -148,11 +152,7 @@ export default function StageTwoPage() {
     const active = bootstrap.data?.active
     if (!active) return
     setActiveStrategy(active)
-    engineRef.current.updateStrategy(active)
-    const snap = makeSimulatedSnapshot(simState)
-    const nextEval = engineRef.current.evaluate(snap)
-    setEvaluation(nextEval)
-    sceneRef.current?.applyReactions(nextEval.seatReactions, nextEval.dominantReaction, snap.isSpeaking)
+    engine.updateStrategy(active)
   }, [bootstrap.data?.active])
 
   // 初始化 Three.js 剧场场景
@@ -163,7 +163,6 @@ export default function StageTwoPage() {
       const scene = new AudienceScene(host, setAssetStatus)
       sceneRef.current = scene
       scene.setCameraMode(cameraMode)
-      scene.applyReactions(evaluation.seatReactions, evaluation.dominantReaction, features.isSpeaking)
       return () => {
         scene.dispose()
         sceneRef.current = null
@@ -177,28 +176,54 @@ export default function StageTwoPage() {
     sceneRef.current?.setCameraMode(cameraMode)
   }, [cameraMode])
 
+  function updateAudience(snap: AudioFeatureSnapshot) {
+    const next = engine.evaluate(snap)
+    setFeatures(snap)
+    setEvaluation(next)
+    sceneRef.current?.applyReactions(next.seatReactions, next.dominantReaction, snap)
+    if (lastReaction.current !== next.dominantReaction) {
+      lastReaction.current = next.dominantReaction
+      const entry = { time: snap.timestampMs - openedAt, label: next.dominantLabel, reason: next.triggerReason }
+      setHistory(items => [entry, ...items.slice(0, 7)])
+    }
+  }
+
   // 模拟模式定时刷新，让防抖与连续时长流畅推进
   useEffect(() => {
     if (inputMode !== 'sim') return
-    const runTick = () => {
-      const snap = makeSimulatedSnapshot(simState, performance.now())
-      setFeatures(snap)
-      const nextEval = engineRef.current.evaluate(snap)
-      setEvaluation(nextEval)
-      sceneRef.current?.applyReactions(nextEval.seatReactions, nextEval.dominantReaction, snap.isSpeaking)
-    }
+    const runTick = () => updateAudience(makeSimulatedSnapshot(simState))
     runTick()
     const timer = window.setInterval(runTick, 120)
     return () => clearInterval(timer)
   }, [inputMode, simState])
 
-  // 组件卸载清理麦克风和录制器
+  function selectScene(preset: SimulationPreset) {
+    disableMicrophone()
+    engine.reset()
+    setSimState(preset)
+  }
+
+  const shortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (event.repeat || event.isComposing || event.defaultPrevented || event.altKey || event.ctrlKey ||
+        event.metaKey || event.shiftKey || !/^[1-4]$/.test(event.key)) return
+    if (event.target instanceof HTMLElement &&
+        (event.target.isContentEditable || event.target.closest('input, textarea, select, [role="textbox"]'))) return
+    event.preventDefault()
+    selectScene(SIM_PRESETS[Number(event.key) - 1])
+  })
+
   useEffect(() => {
+    const onKey = (event: KeyboardEvent) => shortcut(event)
+    window.addEventListener('keydown', onKey)
     return () => {
-      if (recorderRef.current && recorderRef.current.state === 'recording') {
-        recorderRef.current.stop()
+      window.removeEventListener('keydown', onKey)
+      micRequest.current?.abort()
+      const capture = recorderRef.current
+      if (capture) {
+        capture.onstop = null
+        if (capture.state === 'recording') capture.stop()
       }
-      extractorRef.current.stop()
+      extractor.stop()
     }
   }, [])
 
@@ -229,11 +254,7 @@ export default function StageTwoPage() {
         null,
       )
       setActiveStrategy(updated)
-      engineRef.current.updateStrategy(updated)
-      const snap = inputMode === 'sim' ? makeSimulatedSnapshot(simState, performance.now()) : features
-      const nextEval = engineRef.current.evaluate(snap)
-      setEvaluation(nextEval)
-      sceneRef.current?.applyReactions(nextEval.seatReactions, nextEval.dominantReaction, snap.isSpeaking)
+      engine.updateStrategy(updated)
     } catch (e) {
       setStrategyError(message(e))
     } finally {
@@ -241,74 +262,56 @@ export default function StageTwoPage() {
     }
   }
 
-  async function enableMicrophone() {
-    setMicError('')
-    try {
-      await extractorRef.current.start((snap) => {
-        setFeatures(snap)
-        const nextEval = engineRef.current.evaluate(snap)
-        setEvaluation(nextEval)
-        sceneRef.current?.applyReactions(nextEval.seatReactions, nextEval.dominantReaction, snap.isSpeaking)
-      })
-      setInputMode('mic')
-      setMicActive(true)
-    } catch (e) {
-      setMicError('无法开启麦克风，已保持场景模拟模式：' + message(e))
-      setInputMode('sim')
-      setMicActive(false)
-    }
-  }
+  const onMicrophone = useEffectEvent((snap: AudioFeatureSnapshot) => {
+    if (inputMode === 'mic') updateAudience(snap)
+  })
 
   function disableMicrophone() {
-    if (recorderRef.current && recorderRef.current.state === 'recording') {
-      recorderRef.current.stop()
-    }
-    extractorRef.current.stop()
-    setMicActive(false)
+    micRequest.current?.abort()
+    setRequesting(false)
+    if (!recorderRef.current) extractor.stop()
     setInputMode('sim')
   }
 
-  async function startStageRecording() {
+  async function enableMicrophone(record = false) {
     setSubmitError('')
     setMicError('')
-    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-      setSubmitError('当前浏览器不支持录制，可点击下方「生成 6 秒测试音频并出报告」完整体验闭环。')
+    if (recorderRef.current) {
+      setInputMode('mic')
       return
     }
+    if (!navigator.mediaDevices?.getUserMedia || (record && !window.MediaRecorder)) {
+      setMicError('当前浏览器不支持此操作，请使用场景模拟。')
+      return
+    }
+    const request = new AbortController()
+    micRequest.current = request
+    setRequesting(true)
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
-      await extractorRef.current.start((snap) => {
-        setFeatures(snap)
-        const nextEval = engineRef.current.evaluate(snap)
-        setEvaluation(nextEval)
-        sceneRef.current?.applyReactions(nextEval.seatReactions, nextEval.dominantReaction, snap.isSpeaking)
-      }, stream)
+      const stream = await extractor.start(onMicrophone, request.signal)
+      if (!stream) return
       setInputMode('mic')
-      setMicActive(true)
-
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : ''
-      const capture = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
-      recorderRef.current = capture
-      const chunks: Blob[] = []
-      capture.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunks.push(ev.data)
-      }
+      if (!record) return
+      const { capture, file } = createRecording(stream, 'stage2-rehearsal')
       capture.onstop = () => {
-        const dur = Math.max(1, (performance.now() - recordStartRef.current) / 1000)
-        setRecordedDuration(dur)
-        setRecordedFile(new File(chunks, 'stage2-rehearsal.webm', { type: mimeType || 'audio/webm' }))
+        recorderRef.current = null
+        disableMicrophone()
         setRecording(false)
-        extractorRef.current.stop()
-        stream.getTracks().forEach((t) => t.stop())
-        setMicActive(false)
+        setRecordedDuration((performance.now() - recordStartRef.current) / 1000)
+        try { setRecordedFile(file()) } catch (e) { setSubmitError(message(e)) }
       }
+      capture.start()
+      recorderRef.current = capture
       recordStartRef.current = performance.now()
       setRecordElapsed(0)
       setRecordedFile(null)
-      capture.start()
       setRecording(true)
     } catch (e) {
-      setSubmitError('无法调用麦克风录制：' + message(e))
+      if (request.signal.aborted) return
+      disableMicrophone()
+      setMicError('无法启动麦克风：' + message(e))
+    } finally {
+      if (!request.signal.aborted) setRequesting(false)
     }
   }
 
@@ -328,15 +331,20 @@ export default function StageTwoPage() {
         setSubmitProgress('')
         return
       }
-      const durationSec = useTestWav ? 6 : Math.max(1, recordedDuration)
+      const durationSec = useTestWav ? 6 : recordedDuration
 
       let targetId = session?.id ?? ''
       if (session) {
         // 若从界面一带入且还在演讲前的演示阶段，确保顺着状态机推进到 completed
         if (session.stage === 'speak') {
+          const elapsed = (Date.now() - Date.parse(session.stage_started_at)) / 1000
+          const remaining = Math.ceil(session.stage_timings.speak - elapsed)
+          if (session.mode === 'strict' && remaining > 0) {
+            throw new Error(`正式训练还剩 ${remaining} 秒，请在计时结束后提交。`)
+          }
           setSubmitProgress('1 / 3　正在上传 3D 舞台试讲录音…')
           await api.upload(session.id, media, durationSec)
-          await api.advance(session.id, 'completed', session.stage_timings.speak)
+          await api.advance(session.id, 'completed', durationSec)
         } else if (session.stage === 'completed') {
           setSubmitProgress('1 / 3　正在更新本轮试讲录音…')
           await api.upload(session.id, media, durationSec)
@@ -416,11 +424,11 @@ export default function StageTwoPage() {
 
       {/* 核心 3D 阶梯演讲厅容器（首屏直接完整呈现） */}
       <section className="overflow-hidden rounded-xl border border-slate-800 bg-[#162033] shadow-sm">
-        <div className="relative aspect-[16/9] max-h-[540px] min-h-[340px] w-full">
-          <div ref={stageHostRef} className="h-full w-full" aria-label="3D 虚拟观众演讲厅画布" />
+        <div className="relative flex w-full flex-wrap items-start justify-between gap-2 p-3 lg:aspect-[16/9] lg:max-h-[540px] lg:p-4">
+          <div ref={stageHostRef} className="order-last aspect-video min-h-60 w-full lg:absolute lg:inset-0 lg:order-first lg:h-full" aria-label="3D 虚拟观众演讲厅画布" />
 
           {webglError && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#0B1120] p-6 text-center text-slate-200">
+            <div className="absolute inset-x-0 bottom-0 flex min-h-60 flex-col items-center justify-center gap-3 bg-[#0B1120] p-6 text-center text-slate-200 lg:inset-0">
               <WarningCircle size={40} className="text-amber-400" />
               <p className="max-w-md text-sm text-slate-300">{webglError}</p>
               <p className="text-xs text-slate-400">你仍可使用下方规则引擎遥测面板验证 8 个座位的实时状态变化。</p>
@@ -428,7 +436,7 @@ export default function StageTwoPage() {
           )}
 
           {/* 左上角克制 HUD：当前主导观众反应 + 本地引擎延迟 */}
-          <div className="pointer-events-none absolute top-4 left-4 flex flex-wrap items-center gap-2">
+          <div className="pointer-events-none relative flex flex-wrap items-center gap-2">
             <span
               className={
                 'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold backdrop-blur-md ' +
@@ -451,7 +459,7 @@ export default function StageTwoPage() {
           </div>
 
           {/* 右上角：视角切换与提纲开关 */}
-          <div className="absolute top-4 right-4 flex flex-wrap items-center gap-1.5">
+          <div className="relative flex flex-wrap items-center gap-1.5">
             {(
               [
                 ['podium', '讲台视角'],
@@ -493,11 +501,10 @@ export default function StageTwoPage() {
             </aside>
           )}
 
-          {/* 底部细条：触发原因实时解读 */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/90 via-slate-950/60 to-transparent px-4 pt-8 pb-3">
-            <p className="text-xs text-slate-200 sm:text-sm">{evaluation.triggerReason}</p>
-          </div>
         </div>
+        <p className="px-4 py-2 text-xs text-slate-200 sm:text-sm">
+          {evaluation.dominantLabel} · {evaluation.triggerReason}
+        </p>
 
         {/* 舞台下沿操作条 */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 bg-slate-950 px-4 py-3 text-slate-200">
@@ -513,12 +520,13 @@ export default function StageTwoPage() {
             </button>
             <button
               type="button"
-              aria-pressed={inputMode === 'mic' && micActive}
-              onClick={() => void (micActive ? disableMicrophone() : enableMicrophone())}
+              aria-pressed={inputMode === 'mic'}
+              disabled={requesting}
+              onClick={() => void (inputMode === 'mic' ? disableMicrophone() : enableMicrophone())}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 hover:border-blue-400 aria-pressed:border-emerald-500 aria-pressed:bg-emerald-700 aria-pressed:text-white"
             >
-              {micActive ? <MicrophoneSlash size={15} /> : <Microphone size={15} />}
-              {micActive ? '关闭实时麦克风' : '开启实时麦克风驱动'}
+              {inputMode === 'mic' ? <MicrophoneSlash size={15} /> : <Microphone size={15} />}
+              {requesting ? '正在请求麦克风权限…' : inputMode === 'mic' ? '关闭麦克风驱动' : '开启麦克风驱动'}
             </button>
           </div>
 
@@ -535,8 +543,8 @@ export default function StageTwoPage() {
             ) : (
               <button
                 type="button"
-                disabled={!!submitProgress}
-                onClick={() => void startStageRecording()}
+                disabled={!!submitProgress || requesting}
+                onClick={() => void enableMicrophone(true)}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-white hover:border-blue-400"
               >
                 <Record size={15} className="text-red-400" />
@@ -545,7 +553,7 @@ export default function StageTwoPage() {
             )}
             <button
               type="button"
-              disabled={!!submitProgress || recording}
+              disabled={!!submitProgress || recording || requesting}
               onClick={() => void submitRehearsal(!recordedFile)}
               className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-2 text-xs font-semibold text-white hover:bg-press"
             >
@@ -554,6 +562,7 @@ export default function StageTwoPage() {
             </button>
             <button
               type="button"
+              aria-expanded={showTelemetry}
               onClick={() => setShowTelemetry((v) => !v)}
               className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-300 hover:border-slate-500"
             >
@@ -621,21 +630,23 @@ export default function StageTwoPage() {
               <h2>{inputMode === 'sim' ? '场景模拟与特征调节' : '麦克风实时特征流'}</h2>
               <span className="badge">{inputMode === 'sim' ? '模拟驱动' : '实时采集'}</span>
             </div>
+            <p className="hint text-xs">快捷键 1–4 切换场景{recording && '，录音继续'}</p>
 
             {inputMode === 'sim' ? (
               <>
                 <div className="grid grid-cols-2 gap-2.5">
-                  {SIM_PRESETS.map((preset) => {
+                  {SIM_PRESETS.map((preset, index) => {
                     const active = simState.id === preset.id
                     return (
                       <button
                         key={preset.id}
                         type="button"
                         aria-pressed={active}
-                        onClick={() => setSimState(preset)}
-                        className="rounded-lg border p-3 text-left transition hover:border-brand aria-pressed:border-brand aria-pressed:bg-tint"
+                        aria-keyshortcuts={String(index + 1)}
+                        onClick={() => selectScene(preset)}
+                        className="rounded-lg border p-3 text-left whitespace-normal transition hover:border-brand aria-pressed:border-brand aria-pressed:bg-tint"
                       >
-                        <span className="block text-sm font-semibold text-ink">{preset.label}</span>
+                        <span className="block text-sm font-semibold text-ink"><kbd className="mr-2 text-brand">{index + 1}</kbd>{preset.label}</span>
                         <span className="hint mt-1 block whitespace-normal text-xs">{preset.description}</span>
                       </button>
                     )
@@ -759,12 +770,12 @@ export default function StageTwoPage() {
 
             <div>
               <h3 className="mb-2.5 text-sm text-body">8 席观众实时姿态矩阵（上排后排 · 下排前排）</h3>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-4 gap-1 sm:gap-2">
                 {[...evaluation.seatReactions.slice(4, 8), ...evaluation.seatReactions.slice(0, 4)].map(
                   (seat) => (
                     <div
                       key={seat.seatId}
-                      className={'rounded-lg border p-2.5 text-center text-xs ' + reactionSeatTileStyle(seat.reaction)}
+                      className={'rounded-lg border px-1 py-2 text-center text-xs ' + reactionSeatTileStyle(seat.reaction)}
                       title={seat.reason}
                     >
                       <span className="block font-semibold">{seat.label}</span>
@@ -773,6 +784,19 @@ export default function StageTwoPage() {
                   ),
                 )}
               </div>
+            </div>
+
+            <div className="space-y-2 border-t pt-4">
+              <div className="row justify-between">
+                <h3 className="text-sm">实时反应日志</h3>
+                <button type="button" className="link" disabled={!history.length} onClick={() => setHistory([])}>清空日志</button>
+              </div>
+              {!history.length && <p className="hint">主导反应改变时，记录最近 8 次变化。</p>}
+              <ol className="max-h-48 space-y-2 overflow-auto text-xs leading-5 text-body" aria-live="polite">
+                {history.map(item => <li key={item.time}>
+                  <strong className="text-ink">{clock(item.time / 1000)} · {item.label}</strong> · {item.reason}
+                </li>)}
+              </ol>
             </div>
 
             {activeStrategy && (

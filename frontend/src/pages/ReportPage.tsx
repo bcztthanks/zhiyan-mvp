@@ -13,7 +13,7 @@ function Playback({ session }: { session: SessionDetail }) {
   const report = session.signal_report
   const events = report ? [
     ...report.pause_events.map(e => ({ ...e, name: '停顿' })),
-    ...report.head_down_events.map(e => ({ ...e, name: '低头' })),
+    ...report.head_down_events.map(e => ({ ...e, name: e.source === 'auto' ? '低头（自动检测参考）' : '低头' })),
   ].sort((a, b) => a.start_sec - b.start_sec) : []
   function seek(time: number) {
     const media = player.current!

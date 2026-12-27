@@ -100,7 +100,9 @@ def advance(id: str, body: Advance) -> Session:
         if body.target_stage != target:
             raise HTTPException(400, f"当前阶段为 {current}，只能进入 {target}")
         timestamp = now()
-        elapsed = max(body.client_elapsed_sec, (timestamp - session.stage_started_at).total_seconds())
+        elapsed = (timestamp - session.stage_started_at).total_seconds()
+        if session.mode == "demo":
+            elapsed = max(body.client_elapsed_sec, elapsed)
         required = session.stage_timings[current]
         if session.mode == "strict" and elapsed < required:
             raise HTTPException(400, f"{current} 阶段至少需要 {required} 秒，当前已用 {int(elapsed)} 秒")
@@ -117,6 +119,8 @@ def upload(id: str, file: UploadFile, duration_sec: float = Form(0, ge=0, allow_
         raise HTTPException(400, "请上传 webm、wav、mp4、ogg 或 m4a 文件")
     if file.size is None or file.size > MAX_UPLOAD:
         raise HTTPException(413, "文件大小上限为 150 MB")
+    if not file.size:
+        raise HTTPException(400, "上传文件为空")
     with db.connect() as conn:
         db.get_session(conn, id)
     path = config.UPLOAD_DIR / (uuid4().hex + suffix)

@@ -75,7 +75,6 @@ export class BrowserAudioFeatureExtractor {
   private ctx: AudioContext | null = null
   private analyser: AnalyserNode | null = null
   private stream: MediaStream | null = null
-  private ownsStream = false
   private timer: number | null = null
   private noiseFloor = 0.012
   private lastSpeechTime = 0
@@ -87,27 +86,22 @@ export class BrowserAudioFeatureExtractor {
 
   async start(
     onFeatures: (snapshot: AudioFeatureSnapshot) => void,
-    existingStream?: MediaStream,
-  ): Promise<MediaStream> {
+    signal: AbortSignal,
+  ): Promise<MediaStream | undefined> {
     this.stop()
-    if (existingStream) {
-      this.stream = existingStream
-      this.ownsStream = false
-    } else {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error('当前浏览器不支持麦克风采集，请使用场景模拟滑块体验。')
-      }
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
-      this.ownsStream = true
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+    if (signal.aborted) {
+      stream.getTracks().forEach(track => track.stop())
+      return
     }
-
+    this.stream = stream
     const ctx = new AudioContext()
+    this.ctx = ctx
     const analyser = ctx.createAnalyser()
     analyser.fftSize = 1024
     analyser.smoothingTimeConstant = 0.35
     ctx.createMediaStreamSource(this.stream).connect(analyser)
 
-    this.ctx = ctx
     this.analyser = analyser
     this.noiseFloor = 0.012
     this.lastSpeechTime = performance.now()
@@ -199,10 +193,7 @@ export class BrowserAudioFeatureExtractor {
       this.ctx = null
     }
     this.analyser = null
-    if (this.stream && this.ownsStream) {
-      this.stream.getTracks().forEach((t) => t.stop())
-    }
+    this.stream?.getTracks().forEach((t) => t.stop())
     this.stream = null
-    this.ownsStream = false
   }
 }

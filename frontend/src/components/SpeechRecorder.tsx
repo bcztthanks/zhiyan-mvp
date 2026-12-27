@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Camera, Cube, Microphone, Record, Stop, UploadSimple } from '@phosphor-icons/react'
 import { api } from '../lib/api'
-import { monitor, testAudio } from '../lib/audio'
-import { bindHeadDown, markHeadDown } from '../lib/headPose'
+import { createRecording, monitor, testAudio } from '../lib/audio'
+import { bindHeadDown, loadHeadPose, markHeadDown, trackHeadPose } from '../lib/headPose'
 import { canTranscribe, transcribe } from '../lib/speechRecognition'
-import type { Session, SessionPatch } from '../lib/types'
+import type { HeadDownEvent, Session, SessionPatch } from '../lib/types'
 import { message } from '../lib/useLoad'
 
 interface Props {
@@ -32,6 +32,10 @@ export default function SpeechRecorder({ session, left, edit, flush }: Props) {
   const [error, setError] = useState('')
   const [completed, setCompleted] = useState(false)
   const { id, mode, transcript, head_down_events } = session
+  const events = useRef(head_down_events)
+  const [autoPose, setAutoPose] = useState(false)
+  const [detector, setDetector] = useState<Worker>()
+  const [poseStatus, setPoseStatus] = useState('')
   const canSubmit = mode === 'demo' || !left
   const expired = mode === 'strict' && !left
   const locked = recording || requesting || !!progress || completed
@@ -47,16 +51,54 @@ export default function SpeechRecorder({ session, left, edit, flush }: Props) {
     return () => URL.revokeObjectURL(url)
   }, [file])
   useEffect(() => {
-    if (!recording && !file) return
+    if ((!recording && !file) || progress || completed) return
     return bindHeadDown(mark)
-  }, [recording, file, head_down_events])
+  }, [recording, file, progress, completed])
+
+  function saveEvents(next: HeadDownEvent[]) {
+    events.current = next
+    edit({ head_down_events: next })
+  }
+
+  function manualMode() {
+    setAutoPose(false)
+    setPoseStatus('自动检测不可用，已切换为手动标记。')
+  }
+
+  useEffect(() => {
+    if (!autoPose) return
+    setPoseStatus('正在加载摄像头检测组件…')
+    try {
+      const stop = loadHeadPose(worker => {
+        setDetector(worker)
+        setPoseStatus('检测组件已就绪，开始录像后请抬头正视镜头 1.5 秒。')
+      }, () => setPoseStatus('当前使用手动标记。组件仍在加载，等待就绪后开始录像可启用自动检测。'), manualMode)
+      return () => {
+        stop?.()
+        setDetector(undefined)
+      }
+    } catch { manualMode() }
+  }, [autoPose])
+
+  useEffect(() => {
+    if (!recording || !autoPose || !detector || !preview.current) return
+    setPoseStatus('请抬头正视镜头 1.5 秒，正在记录起始角度。')
+    return trackHeadPose(detector, preview.current, started.current, event => {
+      const next = [...events.current]
+      const i = next.findIndex(e => e.source === 'auto' && e.start_sec === event.start_sec)
+      if (i < 0) next.push(event)
+      else next[i] = event
+      saveEvents(next)
+    }, () => setPoseStatus('自动检测参考已启用，持续低头至少 0.9 秒记录一次。'), manualMode)
+  }, [recording, autoPose, detector])
 
   function mark() {
     const time = recording ? (performance.now() - started.current) / 1000 : preview.current!.currentTime
-    if (time > 0) edit({ head_down_events: markHeadDown(head_down_events, time) })
+    if (time > 0) saveEvents(markHeadDown(events.current, time))
   }
 
   async function record(video: boolean) {
+    if (autoPose && (!video || !detector)) manualMode()
     setError('')
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
       setError('浏览器不支持录制，请上传已有文件或生成测试音频。')
@@ -69,12 +111,8 @@ export default function SpeechRecorder({ session, left, edit, flush }: Props) {
       const player = preview.current
       if (!player) return close()
       release.current = close
-      const mimeType = video ? 'video/webm' : 'audio/webm'
-      if (!MediaRecorder.isTypeSupported(mimeType)) throw new Error('当前浏览器不支持 WebM')
-      const capture = new MediaRecorder(stream, { mimeType })
+      const { capture, file } = createRecording(stream, 'speech')
       recorder.current = capture
-      const chunks: Blob[] = []
-      capture.ondataavailable = event => chunks.push(event.data)
       const disconnect = monitor(stream, meter.current!)
       let stopSpeech: (() => void) | undefined
       release.current = () => {
@@ -91,15 +129,21 @@ export default function SpeechRecorder({ session, left, edit, flush }: Props) {
         release.current()
         setRecording(false)
         setListening(false)
-        setFile(new File(chunks, 'speech.webm', { type: mimeType }))
+        if (detector) {
+          setAutoPose(false)
+          setPoseStatus('')
+        }
+        try { setFile(file()) } catch (e) { setError(message(e)) }
       }
       player.removeAttribute('src')
+      player.muted = true
+      player.autoplay = true
       player.srcObject = stream
       capture.start()
       started.current = performance.now()
       setFile(undefined)
       setRecording(true)
-      edit({ head_down_events: [] })
+      saveEvents([])
       if (recognize) {
         setListening(true)
         stopSpeech = transcribe(text => edit({ transcript: text }), () => setListening(false))
@@ -120,7 +164,7 @@ export default function SpeechRecorder({ session, left, edit, flush }: Props) {
     setProgress('正在准备音视频…')
     try {
       const media = test ? await testAudio() : file
-      if (test) edit({ head_down_events: [] })
+      if (test) saveEvents([])
       await flush()
       setProgress('1 / 3　正在上传音视频…')
       if (media) await api.upload(id, media, test ? 6 : duration)
@@ -146,6 +190,12 @@ export default function SpeechRecorder({ session, left, edit, flush }: Props) {
       <video ref={preview} aria-label="演讲预览" playsInline autoPlay={recording} muted={recording} controls={!recording}
         className="aspect-video w-full rounded-lg bg-ink" src={!file && !recording ? session.video_url ?? undefined : undefined} />
       <label>实时音量<meter ref={meter} min={0} max={0.35} className="mt-1 block h-4 w-full" /></label>
+      <label className="flex items-start gap-2">
+        <input type="checkbox" className="mt-1" checked={autoPose} disabled={locked || expired}
+          onChange={e => { setPoseStatus(''); setAutoPose(e.target.checked) }} />
+        尝试启用摄像头自动低头参考检测
+      </label>
+      {poseStatus && <p className="hint" role="status">{poseStatus}</p>}
       <div className="row">
         {recording ? <button className="btn primary" onClick={() => recorder.current?.stop()}><Stop />结束录制</button> : <>
           <button className="btn primary" disabled={locked || expired} onClick={() => record(true)}><Camera size={18} />开始录像</button>
@@ -155,6 +205,8 @@ export default function SpeechRecorder({ session, left, edit, flush }: Props) {
       </div>
       <button className="btn" onClick={mark} disabled={(!file && !recording) || !!progress || completed}>标记一次低头（空格键）</button>
       <p className="hint">录制或回放时手动标记前一秒，已记录 {head_down_events.length} 次，仅供参考。重新录制会清除标记。</p>
+      {head_down_events.some(e => e.source === 'auto') &&
+        <p className="hint">其中自动检测参考 {head_down_events.filter(e => e.source === 'auto').length} 次。</p>}
       <Link className="link" to={'/stage2?sessionId=' + id}><Cube size={18} />带着本题进入 3D 虚拟舞台演讲</Link>
     </section>
     <section className="panel space-y-4">
@@ -172,7 +224,7 @@ export default function SpeechRecorder({ session, left, edit, flush }: Props) {
             setError('')
             setFile(selected)
             setDuration(0)
-            edit({ head_down_events: [] })
+            saveEvents([])
             e.target.value = ''
           }} />
       </label>
