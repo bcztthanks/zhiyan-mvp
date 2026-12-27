@@ -1,0 +1,13 @@
+node_modules/
+frontend/node_modules/
+frontend/dist/
+backend/__pycache__/
+backend/**/__pycache__/
+backend/data/zhiyan.db*
+backend/data/uploads/*
+!backend/data/uploads/.gitkeep
+*.pyc
+.env
+_logs/
+_prompts/
+.DS_Store

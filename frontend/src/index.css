@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --color-ink: #0f172a;
+  --color-body: #475569;
+  --color-muted: #64748b;
+  --color-line: #e2e8f0;
+  --color-canvas: #f8fafc;
+  --color-brand: #1d4ed8;
+  --color-press: #1e40af;
+  --color-tint: #eff6ff;
+  --color-warning: #b45309;
+  --color-ok: #047857;
+  --color-danger: #b91c1c;
+}
+
+@layer base {
+  * { border-color: var(--color-line); scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent; }
+  body { @apply bg-canvas text-ink tabular-nums antialiased; overflow-wrap: anywhere; }
+  h1 { @apply text-2xl sm:text-3xl font-bold tracking-tight; }
+  h2 { @apply text-lg font-bold; }
+  h3 { @apply font-semibold; }
+  p { @apply leading-relaxed text-body; }
+  svg { flex-shrink: 0; }
+  label, legend { @apply block text-sm font-semibold text-body; }
+  input:not([type=checkbox]):not([type=range]), textarea {
+    @apply mt-2 block w-full min-w-0 rounded-lg border border-muted/60 bg-white px-3 py-2.5 text-ink font-normal;
+  }
+  select {
+    @apply mt-2 inline-block w-full min-w-0 rounded-lg border border-muted/60 bg-white px-3 py-2.5 pr-10 text-ink font-normal;
+    appearance: none;
+    -webkit-appearance: none;
+    overflow-wrap: normal;
+    white-space: nowrap;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.75rem center;
+    background-size: 1rem 1rem;
+  }
+  select::picker-icon {
+    display: none;
+  }
+  input[type=range] {
+    @apply mt-2 block w-full accent-brand;
+  }
+  textarea { @apply leading-7 resize-y; }
+  button, summary, select, input[type=file] { cursor: pointer; }
+  button { white-space: nowrap; }
+  button:disabled, fieldset:disabled button { @apply cursor-not-allowed bg-canvas border-line text-body; }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-brand; }
+  ::selection { @apply bg-brand text-white; }
+  @media (prefers-reduced-motion: no-preference) {
+    button, a { transition: color .15s, background-color .15s, border-color .15s, transform .15s; }
+    button:enabled:active, a:active { transform: translateY(1px); }
+  }
+}
+
+@layer components {
+  .frame { @apply mx-auto w-full max-w-[1224px] px-4 sm:px-8; }
+  .panel { @apply min-w-0 rounded-xl border bg-white p-5 sm:p-6; box-shadow: 0 2px 5px #0f172a04; }
+  .row { @apply flex flex-wrap items-center gap-3; }
+  .split { @apply grid items-start gap-6 lg:grid-cols-2; }
+  .btn { @apply inline-flex min-h-10 max-w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border bg-white px-4 py-2 text-sm font-semibold text-ink; }
+  .btn:hover:not(:disabled) { @apply border-brand text-brand; }
+  .primary { @apply bg-brand text-white border-brand; }
+  .primary:hover:not(:disabled) { @apply bg-press border-press text-white; }
+  .btn:disabled, .primary:disabled { @apply cursor-not-allowed border-line bg-slate-100 text-slate-400 shadow-none; }
+  .link { @apply inline-flex items-center gap-1 whitespace-nowrap text-sm font-semibold text-brand hover:underline; }
+  .badge { @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-tint px-2.5 py-1 text-xs font-semibold text-press; }
+  .notice { @apply flex items-start gap-2 rounded-lg bg-tint p-3 text-sm leading-6 text-press; }
+  .warning { @apply bg-amber-50 text-warning; }
+  .hint { @apply text-sm text-body leading-6; }
+  .error { @apply rounded-lg bg-red-50 p-3 text-sm text-danger; }
+  .metric { @apply block text-xl font-semibold text-ink; }
+  .empty { @apply flex min-h-44 flex-col items-center justify-center gap-3 text-center text-sm text-body; }
+  .navitem { @apply flex items-center whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold text-body hover:bg-canvas hover:text-brand; }
+  .navitem.active { @apply text-brand bg-tint; }
+}
